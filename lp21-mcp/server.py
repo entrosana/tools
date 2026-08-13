@@ -38,7 +38,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lp21  # noqa: E402  — erst nach dem Pfad, absichtlich
 
 SERVER_NAME = 'lp21'
-SERVER_VERSION = '1.0.0'
+SERVER_VERSION = '1.1.0'
 
 # Neueste zuerst. Fragt die Gegenstelle eine Fassung an, die hier steht, wird
 # genau diese bestätigt; sonst die neueste, die dieser Server beherrscht.

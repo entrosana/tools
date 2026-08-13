@@ -18,7 +18,7 @@ gewonnenen Inhalte weitergeben oder in ein Angebot einbauen will, braucht
 deren Erlaubnis — dieses Skript erteilt sie nicht und ersetzt sie nicht.
 """
 
-import sys, os, re, json, html, time, zipfile
+import sys, os, re, json, html, time, zipfile, difflib
 import urllib.parse, urllib.request, urllib.error
 
 BASIS = 'https://be.lehrplan.ch'
@@ -45,9 +45,50 @@ def cache_ort():
     return os.path.join(os.path.expanduser('~'), '.lp21', 'cache')
 
 
+def daten_ort():
+    """Wo Index und überfachliche Datei liegen.
+
+    Neben dem Skript, solange dort bereits ein Index liegt. Das gilt für jede
+    bestehende Einrichtung, und ein achtminütiger Aufbau darf nicht dadurch
+    verschwinden, dass der Ort unter den Füssen wechselt.
+
+    Sonst der Benutzerdatenordner. Als Claude-Code-Plugin installiert ist der
+    Skriptordner ein Cache, den die nächste Aktualisierung ersetzt; ein Index
+    darin wäre nach jedem Update weg. Über LP21_DATEN lässt sich der Ort
+    setzen, etwa für einen gemeinsamen Bestand mehrerer Installationen.
+    """
+    if os.environ.get('LP21_DATEN'):
+        return os.environ['LP21_DATEN']
+    if os.path.exists(os.path.join(HIER, 'index.json')):
+        return HIER
+    if os.environ.get('XDG_DATA_HOME'):
+        return os.path.join(os.environ['XDG_DATA_HOME'], 'lp21')
+    return os.path.join(os.path.expanduser('~'), '.local', 'share', 'lp21')
+
+
 CACHE = cache_ort()
-INDEX = os.path.join(HIER, 'index.json')
-UEFA = os.path.join(HIER, 'ueberfachlich.json')
+DATEN = daten_ort()
+INDEX = os.path.join(DATEN, 'index.json')
+
+# ── Schwellen des Zitatvergleichs ─────────────────────────────────────────
+# Beide sind gesetzt, nicht hergeleitet; kalibrieren.py misst, was sie kosten.
+#
+# ANKER_SCHWELLE entscheidet NICHT über den Befund. Nennt ein Absatz einen
+# Code, ist eine Abweichung immer ein Befund. Die Zahl entscheidet nur, ob
+# dazu ein Wortlaut als Quelle gezeigt wird oder die Zeile «unter … steht
+# kein vergleichbarer Wortlaut». Zu niedrig heisst: eine unpassende Stelle
+# wird als Quelle angeboten. Zu hoch heisst: der Hinweis fehlt. Kein Fall
+# geht dabei verloren.
+ANKER_SCHWELLE = float(os.environ.get('LP21_ANKER', '0.40'))
+#
+# RUECKFALL_SCHWELLE entscheidet sehr wohl. Sie gilt nur für Zitate ohne
+# Code im Absatz und trennt dort «extern» (zählt nicht, Rückgabewert 0) von
+# «PRUEFEN» (zählt, Rückgabewert 1). Zu hoch heisst: ein abgewandertes Zitat
+# ohne Code daneben rutscht durch. Zu niedrig heisst: eigene Überschriften
+# und Fliesstext werden als Zitierbefund gemeldet.
+RUECKFALL_SCHWELLE = float(os.environ.get('LP21_RUECKFALL', '0.60'))
+
+UEFA = os.path.join(DATEN, 'ueberfachlich.json')
 UEFA_CODE = 'e|200|3'
 # Mindestabstand zwischen zwei Abrufen, in Sekunden. Über LP21_PAUSE höher zu
 # setzen, wenn die Quelle es verlangt — niedriger zu setzen ist unhöflich.
@@ -158,6 +199,9 @@ def schreibe_json(pfad, daten, **kw):
     os.replace ist innerhalb eines Dateisystems unteilbar.
     """
     neben = pfad + '.neu'
+    # Der Datenordner kann fehlen: als Plugin liegt er im Benutzerordner und
+    # nicht neben dem Skript, und niemand hat ihn dort angelegt.
+    os.makedirs(os.path.dirname(pfad) or '.', exist_ok=True)
     try:
         with open(neben, 'w', encoding='utf-8') as f:
             json.dump(daten, f, **kw)
@@ -651,8 +695,25 @@ def befehl_pruefe(args):
         for s in stufen:
             print('  %-9s %s' % ('ok' if s in alle else 'UNBEKANNT', s))
 
-    quellen = [t for e in idx.values() for s in e['stufen'] for t in s['text']]
-    quellen += [e['titel'] for e in idx.values()]
+    # Quellen doppelt ablegen: flach für den Rückfall, und nach Code geordnet.
+    # Ohne die zweite Ablage ist nach dem Einsammeln nicht mehr feststellbar,
+    # welcher Wortlaut zu welcher Stelle gehört — genau daran scheiterte der
+    # Zitatvergleich, der die Quelle deshalb im ganzen Lehrplan suchen musste.
+    quellen, wortlaute = [], {}
+    for _c, _e in idx.items():
+        _eigene = []
+        for _s in _e['stufen']:
+            for _t in _s['text']:
+                if not _t:
+                    continue
+                quellen.append(_t)
+                _eigene.append(_t)
+                wortlaute.setdefault(_s['code'], []).append(_t)
+        if _e['titel']:
+            quellen.append(_e['titel'])
+            _eigene.append(_e['titel'])
+        if _eigene:
+            wortlaute.setdefault(_c, []).extend(_eigene)
     quellen += [s for v in uefa.values() for s in v['aussagen']]
     # Gruppenname und Untertitel der überfachlichen Kompetenzen gehören dazu.
     # Sie tragen keinen Code, also ist ihr Wortlaut der Verweis, und wer sie
@@ -670,11 +731,51 @@ def befehl_pruefe(args):
     quellen = [q for q in quellen if q]
     heu = '\n'.join(quellen)
 
-    zitate = re.findall(r'«([^»]{12,})»', inhalt)
-    zitate += markdown_aufzaehlung(inhalt)
+    # Zitate und Codes mit ihrer Stelle im Text. Erst die Stelle macht die
+    # Frage beantwortbar, welcher Code neben einem Zitat steht.
+    zitate = [(m.group(1), m.start()) for m in re.finditer(r'«([^»]{12,})»', inhalt)]
+    for _t in markdown_aufzaehlung(inhalt):
+        zitate.append((_t, inhalt.find(_t)))
+    codestellen = [(m.group(1), m.start()) for m in re.finditer(
+        r'\b([A-Z]{1,4}\.\d+(?:\.[A-Z])?\.\d+(?:\.[a-z])?)\b', inhalt)]
+
+    def anker(pos):
+        """Der zuletzt genannte Code vor dieser Stelle, im selben Absatz."""
+        if pos < 0:
+            return None
+        ab = inhalt.rfind('\n\n', 0, pos) + 2
+        gefunden = None
+        for _c, _p in codestellen:
+            if ab <= _p < pos:
+                gefunden = _c
+        return gefunden
+
+    def besitzer(s):
+        """Der genaueste Code, unter dessen Wortlaut diese Zeichenkette steht.
+
+        Genau, nicht ähnlich: hier geht es um wörtliche Übereinstimmung. Die
+        Stufe schlägt ihre Kompetenz, weil derselbe Text unter beiden abgelegt
+        ist und der längere Code der genauere ist. Wortlaute ohne eigenen Code,
+        etwa die überfachlichen Aussagen, geben None zurück — dort gibt es
+        keine Zuordnung, die falsch sein könnte."""
+        if not s or len(s) < 12:
+            return None
+        treffer = [c for c, ts in wortlaute.items() if any(s in t for t in ts)]
+        return sorted(treffer, key=lambda c: (-len(c), c))[0] if treffer else None
+
+    def naechster(k, kandidaten):
+        """Ähnlichster Wortlaut über die ganze Zeichenkette, nicht über den
+        gemeinsamen Präfix: eine Abweichung am Satzanfang darf den Wert nicht
+        auf null drücken, und «können …» darf nicht über den Sieger entscheiden."""
+        beste, guete = None, 0.0
+        for q in kandidaten:
+            r = difflib.SequenceMatcher(None, k, q).ratio()
+            if r > guete:
+                beste, guete = q, r
+        return beste, guete
     print('\n— Wörtliche Zitate (%d) —' % len(zitate))
     offen, fremd, gekappt = 0, 0, 0
-    for z in zitate:
+    for z, _pos in zitate:
         k = ' '.join(z.split()).rstrip('.').strip()
         # Markdown-Hervorhebung gehört dem zitierenden Text, nicht der Quelle.
         k = re.sub(r'\*\*|__|(?<!\w)[*_](?=\w)|(?<=\w)[*_](?!\w)', '', k)
@@ -682,12 +783,20 @@ def befehl_pruefe(args):
         # Markierte Auslassung: nur bis dorthin vergleichen, der Rest fehlt
         # absichtlich und ist als Kürzung gekennzeichnet.
         gekuerzt = re.split(r'\s*(?:\[…\]|\[\.\.\.\]|…)\s*', k)[0].strip()
-        if k in heu:
+        # Der Anker steht vor dem wörtlichen Abgleich, nicht dahinter. Lag er
+        # dahinter, entschied «kommt irgendwo im Lehrplan vor» über «ok», und
+        # ein wörtlich richtiges Zitat unter falschem Code wurde nie geprüft.
+        # Der Wortlaut stimmte, die Zuordnung nicht, gemeldet wurde nichts.
+        _a = anker(_pos)
+        _eigen = wortlaute.get(_a) if _a else None
+        _feld = '\n'.join(_eigen) if _eigen else heu
+        _kand = _eigen if _eigen else quellen
+        if k in _feld:
             # Teiltreffer sind zulässig, eine unmarkierte Kürzung des
             # Satzendes ist aber genau die Abweichung, die beim Lesen nicht
             # auffällt. Deshalb sichtbar machen, ohne sie als Fehler zu werten.
             rest = ''
-            for q in quellen:
+            for q in _kand:
                 if q.startswith(k) and len(q.rstrip('.')) > len(k) + 15:
                     rest = q.rstrip('.')[len(k):].strip()
                     break
@@ -698,22 +807,61 @@ def befehl_pruefe(args):
             else:
                 print('  ok       «%s»' % kuerze(k))
             continue
-        if gekuerzt != k and len(gekuerzt) > 15 and gekuerzt in heu:
+        if gekuerzt != k and len(gekuerzt) > 15 and gekuerzt in _feld:
             print('  ok       «%s»  (markierte Kürzung)' % kuerze(gekuerzt))
             continue
-        beste, gemein = None, 0
-        for q in quellen:
-            n = len(os.path.commonprefix([k, q]))
-            if n > gemein:
-                beste, gemein = q, n
-        if beste is None or gemein < 20:
+        # Wörtlich richtig, aber nicht unter dem genannten Code: abgeschrieben
+        # stimmt, zugeordnet nicht. Das ist eine Fehlzitation und gehört unter
+        # die Befunde. Trägt der gefundene Wortlaut keinen eigenen Code, etwa
+        # eine überfachliche Aussage, gibt es keine Zuordnung zu beanstanden.
+        if _eigen:
+            _z = k if k in heu else (
+                gekuerzt if gekuerzt != k and len(gekuerzt) > 15
+                and gekuerzt in heu else None)
+            if _z is not None:
+                _wo = besitzer(_z)
+                if _wo:
+                    offen += 1
+                    print('  PRUEFEN  «%s»' % kuerze(_z))
+                    print('           genannt  %s' % _a)
+                    print('           wörtlich richtig, aber der Wortlaut '
+                          'steht unter %s' % _wo)
+                else:
+                    print('  ok       «%s»  (Wortlaut ohne eigenen Code)' % kuerze(_z))
+                continue
+        # Nennt der Absatz einen Code, ist die Quelle damit benannt. Dann wird
+        # ausschliesslich gegen dessen Wortlaute verglichen: eine fremde Stelle
+        # kann nicht mehr gewinnen, und eine Abweichung ist ein Befund, keine
+        # Einstufung als lehrplanfremd.
+        if _eigen:
+            beste, guete = naechster(k, _eigen)
+            offen += 1
+            print('  PRUEFEN  «%s»' % kuerze(k))
+            print('           genannt  %s' % _a)
+            if guete < ANKER_SCHWELLE:
+                print('           unter %s steht kein vergleichbarer Wortlaut' % _a)
+                continue
+            gemein = len(os.path.commonprefix([k, beste]))
+            print('           Quelle   «%s»' % kuerze(beste))
+            schnitt = k.rfind(' ', 0, gemein + 1)
+            schnitt = schnitt + 1 if schnitt > 0 else gemein
+            print('           ab Zeichen %d: «%s» statt «%s»'
+                  % (schnitt, k[schnitt:][:46] or '(nichts)', beste[schnitt:][:46] or '(nichts)'))
+            continue
+        # Ohne Code daneben bleibt nur der Blick in den ganzen Lehrplan. Hier
+        # ist «extern» eine ehrliche Aussage: es gibt nichts, woran zu messen
+        # wäre. Gemessen wird trotzdem über die ganze Zeichenkette.
+        beste, guete = naechster(k, quellen)
+        if beste is None or guete < RUECKFALL_SCHWELLE:
             # Kein Lehrplanwortlaut, etwa eine eigene Themenüberschrift.
             # Das ist kein Zitierfehler und darf den Lauf nicht scheitern lassen.
             fremd += 1
-            print('  extern   «%s»  kein Lehrplanbezug erkennbar' % kuerze(k, 60))
+            print('  extern   «%s»  kein Lehrplanbezug erkennbar, kein Code daneben' % kuerze(k, 60))
             continue
         offen += 1
+        gemein = len(os.path.commonprefix([k, beste]))
         print('  PRUEFEN  «%s»' % kuerze(k))
+        print('           kein Code im Absatz, ähnlichste Stelle:')
         # Auf die Wortgrenze zurücksetzen, sonst bricht die Anzeige mitten im
         # Wort um und «anwenden» gegen «akzeptieren» liest sich als «nwenden».
         schnitt = k.rfind(' ', 0, gemein + 1)
@@ -873,6 +1021,8 @@ def befehl_status(args):
     import platform
     print('Rechner    : %s, Python %s' % (platform.node(), platform.python_version()))
     print('Skriptort  : %s' % HIER)
+    if DATEN != HIER:
+        print('Datenort   : %s' % DATEN)
     print('Zwischensp.: %s%s' % (CACHE, '' if os.path.isdir(CACHE) else '  (noch nicht angelegt)'))
     fehlt = 0
     for name, pfad in (('Index', INDEX), ('Überfachlich', UEFA)):

@@ -38,7 +38,10 @@ python lp21.py index
 
 That walks about 474 pages with a 0.4 s pause between requests — measured at
 roughly eight minutes. It writes `index.json` and `ueberfachlich.json` next to
-the script; both are ignored by git.
+the script; both are ignored by git. Installed as a Claude Code plugin, where
+the script directory is a cache the next update replaces, they go to
+`~/.local/share/lp21` instead. `LP21_DATEN` sets the location explicitly, and
+`status` shows it whenever it is not the script directory.
 
 A subject-area prefix limits what gets **stored**, not what gets **fetched**:
 
@@ -101,7 +104,14 @@ deliberate human command, not in a tool a model can trigger in passing.
 Failures are reported with `isError: true` so a model can tell a miss from an
 answer.
 
-See [claude/](claude/) for wiring it into Claude Desktop and Claude Code.
+In Claude Code it installs as a plugin, without a path to fill in:
+
+```
+/plugin marketplace add entrosana/hub
+/plugin install lp21@entrosana
+```
+
+See [claude/](claude/) for that and for wiring it into Claude Desktop by hand.
 
 ## About the content
 
