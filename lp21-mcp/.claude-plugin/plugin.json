@@ -1,0 +1,20 @@
+{
+  "name": "lp21",
+  "displayName": "Lehrplan 21",
+  "description": "Look up the Lehrplan 21 (Bern cantonal edition), cite it per the official Zitierhilfe, and verify the codes and quotations in a .docx or .md file against the curriculum.",
+  "version": "1.1.0",
+  "author": {
+    "name": "entrosana"
+  },
+  "homepage": "https://github.com/entrosana/hub/tree/main/lp21-mcp",
+  "repository": "https://github.com/entrosana/hub",
+  "license": "AGPL-3.0-or-later",
+  "keywords": [
+    "lehrplan21",
+    "curriculum",
+    "switzerland",
+    "education",
+    "citation",
+    "fact-checking"
+  ]
+}

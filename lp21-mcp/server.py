@@ -38,7 +38,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lp21  # noqa: E402  — erst nach dem Pfad, absichtlich
 
 SERVER_NAME = 'lp21'
-SERVER_VERSION = '1.0.0'
+SERVER_VERSION = '1.2.0'
 
 # Neueste zuerst. Fragt die Gegenstelle eine Fassung an, die hier steht, wird
 # genau diese bestätigt; sonst die neueste, die dieser Server beherrscht.
@@ -134,9 +134,12 @@ WERKZEUGE = [
     {
         'name': 'lp21_suche',
         'description': (
-            'Volltextsuche über Kompetenztitel, Kompetenzstufen und die '
-            'überfachlichen Kompetenzen. Der Einstieg, wenn der Code noch '
-            'nicht bekannt ist: erst suchen, dann mit lp21_zeige vertiefen.'),
+            'Volltextsuche NUR im Wortlaut von Kompetenztiteln, '
+            'Kompetenzstufen und überfachlichen Kompetenzen, z. B. '
+            '«Konflikt» oder «Hörtexte». Ungeeignet für Fachnamen, '
+            'Zyklusangaben und Kompetenzbereiche — die stehen in der '
+            'Gliederung, nicht im Text, und werden deshalb nicht '
+            'gefunden. Für «alles zu einem Fach» lp21_baum benutzen.'),
         'inputSchema': {
             'type': 'object',
             'properties': {'text': {
@@ -149,14 +152,16 @@ WERKZEUGE = [
     {
         'name': 'lp21_baum',
         'description': (
-            'Zeigt die Gliederung nach Fachbereich und Kompetenzbereich. Ohne '
-            'Angabe die oberste Ebene, mit Präfix der Ausschnitt darunter. '
-            'Nützlich, um sich zu orientieren, bevor gesucht wird.'),
+            'Der Einstieg für «alles zu einem Fach»: Gliederung nach '
+            'Fachbereich und Kompetenzbereich, mit Codes. Ohne Angabe die '
+            'oberste Ebene, mit Präfix der Ausschnitt darunter — D für '
+            'Deutsch, MA für Mathematik, NMG für Natur, Mensch, '
+            'Gesellschaft. Danach mit lp21_zeige eine Kompetenz vertiefen.'),
         'inputSchema': {
             'type': 'object',
             'properties': {'praefix': {
                 'type': 'string',
-                'description': 'Ausschnitt, z. B. MA oder MA.1. Leer = oberste Ebene.'}},
+                'description': 'Fachbereich oder Ausschnitt, z. B. D, MA oder MA.1. Leer = oberste Ebene.'}},
             'additionalProperties': False,
         },
         'befehl': 'baum',

@@ -3,11 +3,32 @@
 The server speaks MCP over stdin/stdout and needs nothing installed — Python
 3.7 or newer is enough.
 
-Replace `/absolute/path/to/lp21-mcp` below with the real path on your machine.
-It must be absolute: the client starts the server from an unrelated working
-directory.
+## Claude Code, as a plugin
 
-## Claude Code
+The shortest route. No path to fill in, and updates arrive with the
+marketplace.
+
+```
+/plugin marketplace add entrosana/hub
+/plugin install lp21@entrosana
+```
+
+`/reload-plugins` activates it in the current session; otherwise it is there
+after a restart. The plugin declares the server in
+[`.mcp.json`](../.mcp.json) and resolves the interpreter path itself, so the
+absolute-path problem below does not arise.
+
+On Windows, `python3` is not a reliable command — the PATH entry is optional
+and without it the Store redirect swallows the call. If the server fails to
+start there, register it manually as shown next, with `py` or the full
+interpreter path.
+
+## Claude Code, registered by hand
+
+For a checkout you want to edit, or when the plugin route does not fit.
+Replace `/absolute/path/to/lp21-mcp` with the real path on your machine. It
+must be absolute: the client starts the server from an unrelated working
+directory.
 
 ```bash
 claude mcp add -s user lp21 -- python3 /absolute/path/to/lp21-mcp/server.py
@@ -67,9 +88,23 @@ around 360 competencies. Repair a partial or damaged index with:
 python3 /absolute/path/to/lp21-mcp/lp21.py index --frisch
 ```
 
-The index is written next to the script, inside the checkout, as `index.json`
-and `ueberfachlich.json` — about 890 kB together. That directory has to be
-writable. Both files are listed in `.gitignore` and will not be committed.
+Where the index lands depends on how you installed:
+
+- **Checkout**: next to the script, as `index.json` and `ueberfachlich.json` —
+  about 890 kB together. That directory has to be writable. Both files are
+  listed in `.gitignore` and will not be committed.
+- **Plugin**: in `~/.local/share/lp21` (or `$XDG_DATA_HOME/lp21`). An
+  installed plugin lives in a cache directory that the next update replaces,
+  and an eight-minute build must not depend on it.
+
+`lp21_status` prints a `Datenort` line whenever the index is not beside the
+script, so you can always see which of the two applies. `LP21_DATEN` overrides
+the location — useful to point a plugin install at an index you already built
+in a checkout:
+
+```bash
+LP21_DATEN=/path/to/existing/lp21-mcp python3 lp21.py status
+```
 
 After a full run, everything else works offline.
 
