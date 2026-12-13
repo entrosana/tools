@@ -1,5 +1,5 @@
-# hub
-entrosana learning hub. collection for education and administration related tools.
+# tools
+Collection for education and administration related tools.
 
 ## Lizenz
 

@@ -6,8 +6,8 @@
   "author": {
     "name": "entrosana"
   },
-  "homepage": "https://github.com/entrosana/hub/tree/main/lp21-mcp",
-  "repository": "https://github.com/entrosana/hub",
+  "homepage": "https://github.com/entrosana/tools/tree/main/lp21-mcp",
+  "repository": "https://github.com/entrosana/tools",
   "license": "AGPL-3.0-or-later",
   "keywords": [
     "lehrplan21",

@@ -3,7 +3,7 @@
 Lehrplan 21 (Bern cantonal edition) as a citable reference — on the command
 line and as an MCP server for language models.
 
-The first tool in the entrosana learning hub.
+The first tool in this collection.
 
 ## The problem it solves
 
@@ -107,7 +107,7 @@ answer.
 In Claude Code it installs as a plugin, without a path to fill in:
 
 ```
-/plugin marketplace add entrosana/hub
+/plugin marketplace add entrosana/tools
 /plugin install lp21@entrosana
 ```
 

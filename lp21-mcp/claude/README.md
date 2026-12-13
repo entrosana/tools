@@ -9,7 +9,7 @@ The shortest route. No path to fill in, and updates arrive with the
 marketplace.
 
 ```
-/plugin marketplace add entrosana/hub
+/plugin marketplace add entrosana/tools
 /plugin install lp21@entrosana
 ```
 

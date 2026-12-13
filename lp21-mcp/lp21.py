@@ -7,7 +7,7 @@
 Quelle: be.lehrplan.ch. Nur Standardbibliothek, keine Abhängigkeiten.
 Aufruf: python lp21.py <befehl> [...]   ·   python lp21.py hilfe
 
-Herausgeber: entrosana · https://github.com/entrosana/hub
+Herausgeber: entrosana · https://github.com/entrosana/tools
 Lizenz des Codes: AGPL-3.0-or-later, siehe LICENSE.
 
 Zu den Inhalten: Dieses Werkzeug liefert keinen Lehrplantext mit. Es baut den
@@ -98,7 +98,7 @@ PAUSE = float(os.environ.get('LP21_PAUSE') or 0.4)
 # Wer das Werkzeug im eigenen Namen betreibt, setzt LP21_UA auf die eigene
 # Kennung; sonst laufen fremde Abrufe unter dem Namen von entrosana.
 UA = (os.environ.get('LP21_UA')
-      or 'lp21.py Zitierpruefung (entrosana; +https://github.com/entrosana/hub)')
+      or 'lp21.py Zitierpruefung (entrosana; +https://github.com/entrosana/tools)')
 # Wiederholungen je Abruf, bevor aufgegeben wird.
 VERSUCHE = 4
 

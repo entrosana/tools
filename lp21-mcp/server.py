@@ -4,7 +4,7 @@
 # Copyright (C) 2026 entrosana
 """MCP-Server für lp21.py — der Lehrplan 21 als Werkzeug für Sprachmodelle.
 
-Herausgeber: entrosana · https://github.com/entrosana/hub
+Herausgeber: entrosana · https://github.com/entrosana/tools
 Lizenz: AGPL-3.0-or-later, siehe LICENSE.
 
 Warum es diesen Server gibt: lp21.py liefert Kompetenzcode, Wortlaut und
