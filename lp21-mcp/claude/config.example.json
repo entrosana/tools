@@ -2,7 +2,8 @@
   "mcpServers": {
     "lp21": {
       "command": "python3",
-      "args": ["/absolute/path/to/lp21-mcp/server.py"]
+      "args": ["/absolute/path/to/lp21-mcp/server.py"],
+      "env": {"LP21_WURZELN": "/absolute/path/to/your/plans"}
     }
   }
 }

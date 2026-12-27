@@ -38,7 +38,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lp21  # noqa: E402  — erst nach dem Pfad, absichtlich
 
 SERVER_NAME = 'lp21'
-SERVER_VERSION = '1.2.0'
+SERVER_VERSION = '1.3.1'
 
 # Neueste zuerst. Fragt die Gegenstelle eine Fassung an, die hier steht, wird
 # genau diese bestätigt; sonst die neueste, die dieser Server beherrscht.
@@ -142,7 +142,12 @@ WERKZEUGE = [
             'gefunden. Für «alles zu einem Fach» lp21_baum benutzen.'),
         'inputSchema': {
             'type': 'object',
-            'properties': {'text': {
+            'properties': {
+                'seite': {
+                    'type': 'integer', 'minimum': 1,
+                    'description': ('Seite der Ausgabe, ab 1. Lange Ausgaben werden '
+                                    'geteilt; die Fusszeile nennt die nächste Seite.')},
+                'text': {
                 'type': 'string', 'description': 'Suchbegriff, z. B. Konflikt'}},
             'required': ['text'], 'additionalProperties': False,
         },
@@ -159,7 +164,12 @@ WERKZEUGE = [
             'Gesellschaft. Danach mit lp21_zeige eine Kompetenz vertiefen.'),
         'inputSchema': {
             'type': 'object',
-            'properties': {'praefix': {
+            'properties': {
+                'seite': {
+                    'type': 'integer', 'minimum': 1,
+                    'description': ('Seite der Ausgabe, ab 1. Lange Ausgaben werden '
+                                    'geteilt; die Fusszeile nennt die nächste Seite.')},
+                'praefix': {
                 'type': 'string',
                 'description': 'Fachbereich oder Ausschnitt, z. B. D, MA oder MA.1. Leer = oberste Ebene.'}},
             'additionalProperties': False,
@@ -175,7 +185,12 @@ WERKZEUGE = [
             'mit Text gefiltert.'),
         'inputSchema': {
             'type': 'object',
-            'properties': {'text': {
+            'properties': {
+                'seite': {
+                    'type': 'integer', 'minimum': 1,
+                    'description': ('Seite der Ausgabe, ab 1. Lange Ausgaben werden '
+                                    'geteilt; die Fusszeile nennt die nächste Seite.')},
+                'text': {
                 'type': 'string', 'description': 'Filterbegriff. Leer = alle Gruppen.'}},
             'additionalProperties': False,
         },
@@ -186,13 +201,18 @@ WERKZEUGE = [
         'name': 'lp21_pruefe',
         'description': (
             'Prüft eine .docx- oder .md-Datei: schlägt jeden darin genannten '
-            'Kompetenzcode nach und vergleicht jedes «…»-Zitat mit dem '
-            'Wortlaut im Lehrplan. Meldet erfundene Codes und abweichende '
+            'Kompetenzcode nach und vergleicht jedes «…»-Zitat ab 12 Zeichen mit '
+            'dem Wortlaut im Lehrplan. Meldet erfundene Codes und abweichende '
             'Zitate. Der Befehl, mit dem sich eine Behauptung belegen lässt, '
             'statt sie zu glauben.'),
         'inputSchema': {
             'type': 'object',
-            'properties': {'datei': {
+            'properties': {
+                'seite': {
+                    'type': 'integer', 'minimum': 1,
+                    'description': ('Seite der Ausgabe, ab 1. Lange Ausgaben werden '
+                                    'geteilt; die Fusszeile nennt die nächste Seite.')},
+                'datei': {
                 'type': 'string',
                 'description': 'Pfad zur .docx- oder .md-Datei auf diesem Rechner'}},
             'required': ['datei'], 'additionalProperties': False,
@@ -209,6 +229,64 @@ def werkzeugliste():
     """Die Liste für tools/list — ohne die internen Felder."""
     return [{'name': w['name'], 'description': w['description'],
              'inputSchema': w['inputSchema']} for w in WERKZEUGE]
+
+
+class Abgelehnt(Exception):
+    """Eingabe ausserhalb dessen, was der Server einem Modell erlaubt."""
+
+
+def pruefe_wurzeln():
+    """Verzeichnisse, aus denen lp21_pruefe lesen darf.
+
+    LP21_WURZELN (mit os.pathsep getrennt) legt sie fest. Ohne Angabe gilt
+    das Arbeitsverzeichnis, in dem die Gegenstelle den Server gestartet hat,
+    also in der Regel das Projekt. Ist das die Wurzel des Dateisystems, wird
+    nichts freigegeben: dann muss LP21_WURZELN gesetzt werden.
+    """
+    roh = os.environ.get('LP21_WURZELN', '')
+    wurzeln = [w for w in roh.split(os.pathsep) if w.strip()] or [os.getcwd()]
+    echt = []
+    for w in wurzeln:
+        r = os.path.realpath(os.path.expanduser(w))
+        if r != os.path.realpath(os.sep):
+            echt.append(r)
+    return echt
+
+
+def erlaubter_pfad(datei):
+    """Prüft einen Pfad aus lp21_pruefe und gibt seinen echten Pfad zurück.
+
+    Ein Modell kann diesen Pfad aus einer eingeschleusten Anweisung haben.
+    Deshalb: Symlinks auflösen, nur innerhalb der Wurzeln, keine verborgenen
+    Verzeichnisse oder Dateien (.ssh, .config, Notizablagen), nur gewöhnliche
+    Dateien der unterstützten Formate. Grösse prüft lp21 selbst.
+    """
+    if not isinstance(datei, str) or '\x00' in datei:
+        raise Abgelehnt('«datei» muss ein Pfad als Text sein.')
+    wurzeln = pruefe_wurzeln()
+    if not wurzeln:
+        raise Abgelehnt('Keine Leseverzeichnisse freigegeben. LP21_WURZELN '
+                        'auf das Verzeichnis mit den Planungen setzen.')
+    basis = wurzeln[0]
+    echt = os.path.realpath(os.path.join(basis, os.path.expanduser(datei)))
+    for w in wurzeln:
+        try:
+            innen = os.path.commonpath([echt, w]) == w
+        except ValueError:
+            innen = False
+        if innen:
+            teile = os.path.relpath(echt, w).split(os.sep)
+            if any(t.startswith('.') for t in teile):
+                raise Abgelehnt('Verborgene Dateien und Verzeichnisse werden '
+                                'nicht gelesen: %s' % datei)
+            if not echt.lower().endswith(lp21.PRUEFE_ENDUNGEN):
+                raise Abgelehnt('Nicht unterstütztes Format: %s. Geprüft werden %s.'
+                                % (os.path.basename(echt), ', '.join(lp21.PRUEFE_ENDUNGEN)))
+            if not os.path.isfile(echt):
+                raise Abgelehnt('Keine vorhandene gewöhnliche Datei: %s' % datei)
+            return echt
+    raise Abgelehnt('%s liegt ausserhalb der freigegebenen Verzeichnisse (%s). '
+                    'Freigabe über LP21_WURZELN.' % (datei, os.pathsep.join(wurzeln)))
 
 
 class UnbekanntesWerkzeug(Exception):
@@ -238,12 +316,20 @@ def rufe_werkzeug(name, args):
             % (name, ', '.join(sorted(NACH_NAME))))
 
     args = args or {}
+    if not isinstance(args, dict):
+        raise Abgelehnt('«arguments» muss ein Objekt sein.')
     fehlt = [f for f in w['inputSchema'].get('required', []) if not args.get(f)]
     if fehlt:
         raise FehlendesFeld(
             'Dem Aufruf von %s fehlt: %s. Erwartet werden: %s.'
             % (name, ', '.join(fehlt),
                ', '.join(sorted(w['inputSchema'].get('properties', {}))) or '—'))
+
+    pruefe_argumente(w, args)
+    seite = args.pop('seite', 1) if 'seite' in args else 1
+
+    if w['befehl'] == 'pruefe':
+        args = dict(args, datei=erlaubter_pfad(args['datei']))
 
     funktion = getattr(lp21, 'befehl_' + w['befehl'])
     argumente = w['baue'](args)
@@ -256,7 +342,79 @@ def rufe_werkzeug(name, args):
     if not text:
         text = '(keine Ausgabe)'
     fehler = isinstance(rc, int) and rc != 0
-    return text, fehler
+    # Geteilt und gekappt wird nur, was sich blättern lässt. Ein Zitat oder eine
+    # einzelne Kompetenz geht ganz hinaus: ein gekürzter Wortlaut ist keiner.
+    if 'seite' not in w['inputSchema']['properties']:
+        return text, fehler
+    return blaettere(text, seite), fehler
+
+
+# Eine Seite Werkzeugausgabe. «e» in lp21_suche ergab vorher 443 KB in einer
+# Antwort; das füllt den Kontext der Gegenstelle, ohne dass sie es merkt.
+SEITE_ZEILEN = 150
+SEITE_ZEICHEN = 24000
+ZEILE_MAX = 400
+
+
+def blaettere(text, seite):
+    """Teilt lange Ausgaben in Seiten und sagt in der Fusszeile, was fehlt.
+
+    Die Seiten sind fest, weil die Ausgabe der Befehle bei gleichem Index
+    gleich ist: seite=2 liefert beim zweiten Aufruf genau die Fortsetzung.
+    """
+    zeilen = [z if len(z) <= ZEILE_MAX else z[:ZEILE_MAX] + ' …' for z in text.split('\n')]
+    seiten, aktuell, groesse = [], [], 0
+    for z in zeilen:
+        if aktuell and (len(aktuell) >= SEITE_ZEILEN or groesse + len(z) + 1 > SEITE_ZEICHEN):
+            seiten.append(aktuell)
+            aktuell, groesse = [], 0
+        aktuell.append(z)
+        groesse += len(z) + 1
+    seiten.append(aktuell)
+    if len(seiten) == 1 and seite == 1:
+        return '\n'.join(seiten[0])
+    if seite > len(seiten):
+        return ('[Seite %d gibt es nicht. Die Ausgabe hat %d Seiten, %d Zeilen.]'
+                % (seite, len(seiten), len(zeilen)))
+    vorher = sum(len(x) for x in seiten[:seite - 1])
+    teil = seiten[seite - 1]
+    fuss = ('[gekürzt: Seite %d von %d · Zeilen %d–%d von %d'
+            % (seite, len(seiten), vorher + 1, vorher + len(teil), len(zeilen)))
+    fuss += (' · weiter mit seite=%d]' % (seite + 1)) if seite < len(seiten) else ' · letzte Seite]'
+    return '\n'.join(teil) + '\n\n' + fuss
+
+
+def pruefe_argumente(w, args):
+    """Das inputSchema durchsetzen, nicht nur bekanntgeben.
+
+    Unbekannte Felder (additionalProperties: false) und falsche Typen werden
+    abgelehnt, bevor sie lp21 erreichen. Vorher lief eine Zahl als Code bis
+    zu «'int' object has no attribute 'upper'».
+    """
+    schema = w['inputSchema']
+    felder = schema.get('properties', {})
+    if schema.get('additionalProperties') is False:
+        fremd = sorted(set(args) - set(felder))
+        if fremd:
+            raise Abgelehnt('Unbekannte Felder für %s: %s. Erlaubt sind: %s.'
+                            % (w['name'], ', '.join(fremd), ', '.join(sorted(felder)) or '—'))
+    for feld, wert in args.items():
+        art = felder.get(feld, {})
+        typ = art.get('type')
+        if typ == 'string':
+            ok = isinstance(wert, str) and len(wert) <= 4096
+        elif typ == 'boolean':
+            ok = isinstance(wert, bool)
+        elif typ == 'integer':
+            ok = (isinstance(wert, int) and not isinstance(wert, bool)
+                  and wert >= art.get('minimum', wert) and wert <= 100000)
+        elif typ == 'array':
+            ok = (isinstance(wert, list) and len(wert) <= 100
+                  and all(isinstance(x, str) and len(x) <= 64 for x in wert))
+        else:
+            ok = True
+        if not ok:
+            raise Abgelehnt('«%s» hat nicht den erwarteten Typ (%s).' % (feld, typ))
 
 
 # ------------------------------------------------------------- Protokoll
@@ -271,9 +429,13 @@ def fehlerantwort(rid, code, nachricht):
 
 def verteile(anfrage):
     """Beantwortet eine JSON-RPC-Nachricht. None heisst: keine Antwort senden."""
+    if not isinstance(anfrage, dict):
+        return fehlerantwort(None, -32600, 'Anfrage muss ein JSON-Objekt sein.')
     methode = anfrage.get('method')
     rid = anfrage.get('id')
     params = anfrage.get('params') or {}
+    if not isinstance(params, dict):
+        return fehlerantwort(rid, -32602, '«params» muss ein Objekt sein.')
 
     if methode == 'initialize':
         gewuenscht = params.get('protocolVersion')
@@ -303,7 +465,7 @@ def verteile(anfrage):
                                  'isError': fehler})
         except UnbekanntesWerkzeug as e:
             return fehlerantwort(rid, -32601, str(e))
-        except FehlendesFeld as e:
+        except (FehlendesFeld, Abgelehnt) as e:
             # Als Werkzeugfehler, nicht als Protokollfehler: so bekommt das
             # Modell den Satz im Wortlaut zurück und kann den Aufruf berichtigen.
             return antwort(rid, {'content': [{'type': 'text', 'text': str(e)}],
@@ -330,43 +492,64 @@ def verteile(anfrage):
     return None
 
 
+def sende(erg):
+    """Eine Antwort schreiben. False heisst: die Gegenstelle ist weg."""
+    try:
+        # Ein einzelnes Surrogat — etwa aus einem kaputt kodierten
+        # Dateinamen — liesse sich nicht nach UTF-8 schreiben und
+        # beendete den ganzen Prozess. Für einen stdio-Server heisst
+        # das: die Gegenstelle verliert das Werkzeug für die restliche
+        # Sitzung. Lieber ein ersetztes Zeichen als ein toter Server.
+        zeile = json.dumps(erg, ensure_ascii=False)
+        zeile = zeile.encode('utf-8', 'replace').decode('utf-8')
+        sys.stdout.write(zeile + '\n')
+        sys.stdout.flush()
+    except BrokenPipeError:
+        return False
+    except (ValueError, TypeError, RecursionError) as e:
+        melde('Antwort nicht schreibbar: %s' % e)
+    return True
+
+
 def hauptschleife():
-    """Zeilenweise JSON über stdin/stdout, bis die Gegenstelle schliesst."""
-    eingabe = sys.stdin
-    for zeile in eingabe:
-        zeile = zeile.strip()
+    """Zeilenweise JSON über stdin/stdout, bis die Gegenstelle schliesst.
+
+    Keine Eingabe darf den Prozess beenden: kein ungültiges UTF-8, kein
+    JSON, das kein Objekt ist, kein leerer Stapel. Sonst verliert die
+    Gegenstelle das Werkzeug für die restliche Sitzung.
+    """
+    eingabe = getattr(sys.stdin, 'buffer', sys.stdin)
+    for roh in eingabe:
+        if isinstance(roh, bytes):
+            roh = roh.decode('utf-8', 'replace')
+        zeile = roh.strip()
         if not zeile:
             continue
         try:
             anfrage = json.loads(zeile)
-        except ValueError as e:
-            melde('unlesbare Zeile verworfen: %s' % e)
+        except (ValueError, RecursionError) as e:
+            melde('unlesbare Zeile: %s' % e)
+            if not sende(fehlerantwort(None, -32700, 'Parse error')):
+                return
             continue
 
-        # Ein Stapel mehrerer Nachrichten ist zulässig.
+        # Ein Stapel mehrerer Nachrichten ist zulässig, ein leerer nicht.
+        if isinstance(anfrage, list) and not anfrage:
+            if not sende(fehlerantwort(None, -32600, 'leerer Stapel')):
+                return
+            continue
         stapel = anfrage if isinstance(anfrage, list) else [anfrage]
         for einzeln in stapel:
             try:
                 erg = verteile(einzeln)
             except Exception as e:
                 melde('Verteiler gescheitert: %s\n%s' % (e, traceback.format_exc()))
-                erg = fehlerantwort(einzeln.get('id'), -32603, str(e))
+                rid = einzeln.get('id') if isinstance(einzeln, dict) else None
+                erg = fehlerantwort(rid, -32603, str(e))
             if erg is None:
                 continue
-            try:
-                # Ein einzelnes Surrogat — etwa aus einem kaputt kodierten
-                # Dateinamen — liesse sich nicht nach UTF-8 schreiben und
-                # beendete den ganzen Prozess. Für einen stdio-Server heisst
-                # das: die Gegenstelle verliert das Werkzeug für die restliche
-                # Sitzung. Lieber ein ersetztes Zeichen als ein toter Server.
-                zeile = json.dumps(erg, ensure_ascii=False)
-                zeile = zeile.encode('utf-8', 'replace').decode('utf-8')
-                sys.stdout.write(zeile + '\n')
-                sys.stdout.flush()
-            except BrokenPipeError:
+            if not sende(erg):
                 return
-            except UnicodeEncodeError as e:
-                melde('Antwort nicht schreibbar: %s' % e)
 
 
 def main():

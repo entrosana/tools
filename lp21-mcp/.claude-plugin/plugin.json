@@ -2,7 +2,7 @@
   "name": "lp21",
   "displayName": "Lehrplan 21",
   "description": "Look up the Lehrplan 21 (Bern cantonal edition), cite it per the official Zitierhilfe, and verify the codes and quotations in a .docx or .md file against the curriculum.",
-  "version": "1.1.0",
+  "version": "1.3.1",
   "author": {
     "name": "entrosana"
   },

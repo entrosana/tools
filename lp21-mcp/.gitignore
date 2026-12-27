@@ -3,6 +3,7 @@
 # the Erziehungsdirektion des Kantons Bern / D-EDK, not to entrosana, so it must
 # never be committed here.
 index.json
+index.manifest.json
 ueberfachlich.json
 
 # "python lp21.py export" writes the same corpus as Markdown. Same reason.

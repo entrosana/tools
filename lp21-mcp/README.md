@@ -15,8 +15,8 @@ presented as a quotation. Both are invisible in the finished text.
 `lp21` looks up the exact competency, the exact wording of each level, and
 produces the citation according to the official Zitierhilfe — including the
 stable permalink. `lp21 pruefe` goes the other way: hand it a `.docx` or `.md`
-file and it checks every code and every `«…»` quotation in it against the
-curriculum, and reports the ones that do not hold.
+file and it checks every code in it, and every `«…»` quotation of 12 characters
+or more, against the curriculum, and reports the ones that do not hold.
 
 Over MCP, a model can do this while it writes, instead of a human doing it
 afterwards.
@@ -37,11 +37,11 @@ python lp21.py index
 ```
 
 That walks about 474 pages with a 0.4 s pause between requests — measured at
-roughly eight minutes. It writes `index.json` and `ueberfachlich.json` next to
-the script; both are ignored by git. Installed as a Claude Code plugin, where
-the script directory is a cache the next update replaces, they go to
-`~/.local/share/lp21` instead. `LP21_DATEN` sets the location explicitly, and
-`status` shows it whenever it is not the script directory.
+roughly eight minutes. It writes `index.json`, `ueberfachlich.json` and
+`index.manifest.json` to `~/.local/share/lp21` (or `$XDG_DATA_HOME/lp21`). If an
+`index.json` already lies next to the script, that one is used and updated; git
+ignores all three. `LP21_DATEN` sets the location explicitly, and `status` shows
+it whenever it is not the script directory.
 
 A subject-area prefix limits what gets **stored**, not what gets **fetched**:
 
@@ -104,14 +104,43 @@ deliberate human command, not in a tool a model can trigger in passing.
 Failures are reported with `isError: true` so a model can tell a miss from an
 answer.
 
-In Claude Code it installs as a plugin, without a path to fill in:
+`lp21_pruefe` reads only regular `.docx`, `.md`, `.markdown` and `.txt` files
+(max. 10 MB; all text parts of a `.docx` together max. 50 MB unpacked) inside
+the directories listed in `LP21_WURZELN` (separated by `:`, on Windows by `;`;
+default: the working directory the client starts the server in, never `/`).
+Symlinks are resolved first, and hidden files or directories are refused.
+`lp21.py pruefe` has the same limits, but reads any directory and hidden files.
+Unknown or malformed competency levels (`ERG.5.6.z`, `ERG.5.6.9`) count as
+findings and set `isError`.
+In a `.docx` it reads the body (including text boxes), headers, footers,
+footnotes, endnotes and comments; deleted tracked-change text is ignored.
+A run compares at most 500 quotations within 30 s; anything beyond is counted
+as a finding, never passed silently. Quotations under 12 characters are not
+compared; the output says how many there were.
 
-```
-/plugin marketplace add entrosana/tools
-/plugin install lp21@entrosana
+Long outputs (`lp21_suche`, `lp21_baum`, `lp21_ueberfachlich`, `lp21_pruefe`)
+come in pages of at most 150 lines / 24 KB. A footer names the page and the
+next `seite` to request. Citations and single competencies are never cut. Tool
+arguments are validated against the declared schema; unknown fields and wrong
+types are rejected.
+
+`lp21 index` writes `index.manifest.json` next to the index: source, time,
+reader version, schema, counts per subject and a SHA-256 of `index.json`.
+`lp21 status` validates every entry and the checksum. A full run replaces the
+index (competencies no longer listed are removed and reported); a prefix run
+replaces only the entries under that prefix. If pages could not be read, the old
+entries they may have held stay, and the run ends with an error.
+
+Tests: `python3 -m unittest discover -s lp21-mcp/tests -v`. Without a local
+index the round-trip tests over all codes and levels are skipped.
+
+In Claude Code, register it from a checkout with the absolute path:
+
+```bash
+claude mcp add -s user lp21 -- python3 /absolute/path/to/lp21-mcp/server.py
 ```
 
-See [claude/](claude/) for that and for wiring it into Claude Desktop by hand.
+See [claude/](claude/) for that and for Claude Desktop.
 
 ## About the content
 

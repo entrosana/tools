@@ -3,32 +3,11 @@
 The server speaks MCP over stdin/stdout and needs nothing installed — Python
 3.7 or newer is enough.
 
-## Claude Code, as a plugin
+## Claude Code
 
-The shortest route. No path to fill in, and updates arrive with the
-marketplace.
-
-```
-/plugin marketplace add entrosana/tools
-/plugin install lp21@entrosana
-```
-
-`/reload-plugins` activates it in the current session; otherwise it is there
-after a restart. The plugin declares the server in
-[`.mcp.json`](../.mcp.json) and resolves the interpreter path itself, so the
-absolute-path problem below does not arise.
-
-On Windows, `python3` is not a reliable command — the PATH entry is optional
-and without it the Store redirect swallows the call. If the server fails to
-start there, register it manually as shown next, with `py` or the full
-interpreter path.
-
-## Claude Code, registered by hand
-
-For a checkout you want to edit, or when the plugin route does not fit.
-Replace `/absolute/path/to/lp21-mcp` with the real path on your machine. It
-must be absolute: the client starts the server from an unrelated working
-directory.
+Clone the repository, then register the server. Replace
+`/absolute/path/to/lp21-mcp` with the real path on your machine. It must be
+absolute: the server starts in the folder where you run `claude`.
 
 ```bash
 claude mcp add -s user lp21 -- python3 /absolute/path/to/lp21-mcp/server.py
@@ -37,6 +16,14 @@ claude mcp add -s user lp21 -- python3 /absolute/path/to/lp21-mcp/server.py
 `-s user` registers the server for your account. Without it the default scope is
 `local`, which binds the server to the directory you happened to be in — it then
 disappears the moment you work anywhere else.
+
+`lp21_pruefe` reads only files in the folder where you run `claude`, and below
+it. To release another folder instead, register the server with its name (if it
+is already registered, first run `claude mcp remove -s user lp21`):
+
+```bash
+claude mcp add -s user lp21 -e LP21_WURZELN=/path/to/plans -- python3 /absolute/path/to/lp21-mcp/server.py
+```
 
 Check it came up:
 
@@ -47,12 +34,14 @@ claude mcp list
 ## Claude Desktop
 
 Add the block from [`config.example.json`](config.example.json) to your
-`claude_desktop_config.json`:
+`claude_desktop_config.json`, with your own two paths: the server, and in
+`LP21_WURZELN` the folder with your plans. `lp21_pruefe` reads only there.
+Without that line it may refuse every file, because a desktop client can start
+the server in `/`. The file is here:
 
 - macOS `~/Library/Application Support/Claude/claude_desktop_config.json`
 - Windows `%APPDATA%\Claude\claude_desktop_config.json`
-- Linux `~/.config/Claude/claude_desktop_config.json` (Claude Desktop is not
-  officially released for Linux; this path applies to community builds)
+- Linux `~/.config/Claude/claude_desktop_config.json`
 
 On Windows, `python3` is not a reliable command — the PATH entry is optional and
 without it the Store redirect swallows the call. Use `py` or the full
@@ -88,22 +77,14 @@ around 360 competencies. Repair a partial or damaged index with:
 python3 /absolute/path/to/lp21-mcp/lp21.py index --frisch
 ```
 
-Where the index lands depends on how you installed:
-
-- **Checkout**: next to the script, as `index.json` and `ueberfachlich.json` —
-  about 890 kB together. That directory has to be writable. Both files are
-  listed in `.gitignore` and will not be committed.
-- **Plugin**: in `~/.local/share/lp21` (or `$XDG_DATA_HOME/lp21`). An
-  installed plugin lives in a cache directory that the next update replaces,
-  and an eight-minute build must not depend on it.
-
-`lp21_status` prints a `Datenort` line whenever the index is not beside the
-script, so you can always see which of the two applies. `LP21_DATEN` overrides
-the location — useful to point a plugin install at an index you already built
-in a checkout:
+The index lands in `~/.local/share/lp21` (or `$XDG_DATA_HOME/lp21`), about
+890 kB. If an `index.json` already lies next to the script, that one is used and
+updated. `lp21_status` prints a `Datenort` line whenever the index is not beside
+the script. `LP21_DATEN` sets another location, for example an index you already
+built elsewhere:
 
 ```bash
-LP21_DATEN=/path/to/existing/lp21-mcp python3 lp21.py status
+LP21_DATEN=/path/to/folder/with/index python3 lp21.py status
 ```
 
 After a full run, everything else works offline.
@@ -127,8 +108,8 @@ to the official Zitierhilfe, with the stable permalink. A hand-written citation
 looks the same and is frequently wrong about the edition or the date.
 
 `lp21_pruefe` closes the loop: point it at a finished `.docx` or `.md` and it
-reports every code that does not exist and every `«…»` quotation that does not
-match the curriculum wording.
+reports every code that does not exist and every `«…»` quotation of 12
+characters or more that does not match the curriculum wording.
 
 A failed lookup comes back with `isError: true`, so a wrong code reads as a
 failure rather than as an answer.

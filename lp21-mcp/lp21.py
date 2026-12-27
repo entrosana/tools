@@ -71,7 +71,7 @@ DATEN = daten_ort()
 INDEX = os.path.join(DATEN, 'index.json')
 
 # ── Schwellen des Zitatvergleichs ─────────────────────────────────────────
-# Beide sind gesetzt, nicht hergeleitet; kalibrieren.py misst, was sie kosten.
+# Beide sind gesetzt, nicht hergeleitet.
 #
 # ANKER_SCHWELLE entscheidet NICHT über den Befund. Nennt ein Absatz einen
 # Code, ist eine Abweichung immer ein Befund. Die Zahl entscheidet nur, ob
@@ -89,6 +89,12 @@ ANKER_SCHWELLE = float(os.environ.get('LP21_ANKER', '0.40'))
 RUECKFALL_SCHWELLE = float(os.environ.get('LP21_RUECKFALL', '0.60'))
 
 UEFA = os.path.join(DATEN, 'ueberfachlich.json')
+# Beipackzettel des Index: woher, wann, mit welchem Leser, wie viel, Prüfsumme.
+MANIFEST = os.path.join(DATEN, 'index.manifest.json')
+# Fassung des Index-Formats und des Seitenlesers. SCHEMA steigt, wenn sich die
+# Felder ändern; LESER, wenn lies_kompetenz anders liest.
+INDEX_SCHEMA = 1
+LESER = '1.3.0'
 UEFA_CODE = 'e|200|3'
 # Mindestabstand zwischen zwei Abrufen, in Sekunden. Über LP21_PAUSE höher zu
 # setzen, wenn die Quelle es verlangt — niedriger zu setzen ist unhöflich.
@@ -357,11 +363,124 @@ def lies_ueberfachlich(d):
 
 # ---------------------------------------------------------------- Index
 
-def lade_index():
+# Ein Muster für alle Stellen, die Kompetenzcodes erkennen. Das Fachkürzel
+# kann Ziffern tragen: die Fremdsprachen heissen FS1F, FS2E, FS3I. Das alte
+# Muster [A-Z]{1,4} übersah diese 92 Kompetenzen vollständig; ein erfundener
+# Code wie FS1F.9.Z.9 kam in pruefe gar nicht erst zur Prüfung.
+#
+# Mit Bereichsbuchstaben (MA.1.A.3) gilt jedes Kürzel, damit auch ein
+# verschriebenes wie FS1.2.B.3 auffällt. Ohne ihn (ERG.5.6) gelten nur Kürzel,
+# wie der Lehrplan sie bildet; sonst wäre die Versionsnummer V1.2.3 ein Code.
+CODE_RE = (r'(?:[A-Z][A-Z0-9]{0,4}\.\d+\.[A-Z]\.\d+'
+           r'|[A-Z]{1,4}(?:\d[A-Z])?\.\d+\.\d+)')
+STUFE_RE = CODE_RE + r'\.[A-Za-z0-9]+'
+CODE_MUSTER = re.compile('^' + CODE_RE + '$')
+# Ränder eines Codes im Fliesstext. Nicht \b: für \b ist der Unterstrich ein
+# Buchstabe, und ein kursiver Code in Markdown (_ERG.5.6_) bliebe ungeprüft.
+RAND_VOR, RAND_NACH = r'(?<![^\W_])(?<![^\W_]_)', r'(?![^\W_])'
+
+
+def eintrag_fehler(code, e):
+    """Was an einem Indexeintrag nicht stimmt, als Liste. Leer heisst: in Ordnung."""
+    f = []
+    if not CODE_MUSTER.match(code):
+        f.append('Code hat keine gültige Form')
+    if not isinstance(e, dict):
+        return f + ['Eintrag ist kein Objekt']
+    for feld, typ in (('seite', str), ('permalink', str), ('titel', str),
+                      ('pfad', list), ('handlungsaspekt', str), ('stufen', list),
+                      ('vorangehend', list), ('nachfolgend', list)):
+        if not isinstance(e.get(feld), typ):
+            f.append('Feld %s fehlt oder hat den falschen Typ' % feld)
+    if f:
+        return f
+    if not e['titel'].strip():
+        f.append('Titel leer')
+    if not e['permalink'].startswith(BASIS + '/'):
+        f.append('Permalink nicht auf %s' % BASIS)
+    if not all(isinstance(x, str) for x in e['pfad'] + e['vorangehend'] + e['nachfolgend']):
+        f.append('pfad oder Verweise enthalten Nicht-Text')
+    for st in e['stufen']:
+        if not isinstance(st, dict) or not isinstance(st.get('code'), str):
+            f.append('Stufe ohne Code')
+            continue
+        if not re.match(re.escape(code) + r'\.[a-z0-9]+$', st['code']):
+            f.append('Stufe %s gehört nicht zu %s' % (st['code'], code))
+        if not isinstance(st.get('text'), list) or not all(isinstance(t, str) for t in st['text']):
+            f.append('Stufe %s: text ist keine Textliste' % st['code'])
+        if not isinstance(st.get('zyklus'), str) or not isinstance(st.get('begriffe'), list):
+            f.append('Stufe %s: zyklus oder begriffe fehlerhaft' % st['code'])
+    return f
+
+
+def index_fehler(idx):
+    """Alle Mängel eines geladenen Index, je «Code: Mangel»."""
+    if not isinstance(idx, dict):
+        return ['Index ist kein Objekt']
+    return ['%s: %s' % (c, m) for c, e in sorted(idx.items()) for m in eintrag_fehler(c, e)]
+
+
+def lade_index(pruefen=True):
+    """Index laden und jeden Eintrag prüfen.
+
+    Ein beschädigter Index ist für ein Zitierwerkzeug schlimmer als keiner:
+    er liefert falsche Belege mit sicherer Miene. Deshalb wird er hier
+    abgewiesen und als leer behandelt; die Befehle melden dann «Index fehlt»,
+    und status nennt die Mängel einzeln.
+    """
     if not os.path.exists(INDEX):
         return {}
-    with open(INDEX, encoding='utf-8') as f:
-        return json.load(f)
+    try:
+        with open(INDEX, encoding='utf-8') as f:
+            idx = json.load(f)
+    except (OSError, ValueError) as e:
+        print('Index unlesbar (%s): %s' % (INDEX, e))
+        return {}
+    if pruefen:
+        maengel = index_fehler(idx)
+        if maengel:
+            print('Index beschädigt, %d Mängel, zum Beispiel: %s'
+                  % (len(maengel), maengel[0]))
+            print('«python lp21.py status» nennt alle, «index --frisch» baut neu auf.')
+            return {}
+    return idx
+
+
+def pruefsumme(pfad):
+    import hashlib
+    h = hashlib.sha256()
+    with open(pfad, 'rb') as f:
+        for block_ in iter(lambda: f.read(1 << 16), b''):
+            h.update(block_)
+    return h.hexdigest()
+
+
+def je_fachbereich(idx):
+    zahl = {}
+    for c in idx:
+        k = c.split('.')[0]
+        zahl[k] = zahl.get(k, 0) + 1
+    return dict(sorted(zahl.items()))
+
+
+def schreibe_manifest(idx, art, praefixe, fehler, uebernommen, entfernt):
+    m = {
+        'schema': INDEX_SCHEMA,
+        'leser': LESER,
+        'quelle': BASIS,
+        'erstellt': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+        'art': art,
+        'praefixe': praefixe,
+        'kompetenzen': len(idx),
+        'stufen': sum(len(e['stufen']) for e in idx.values()),
+        'je_fachbereich': je_fachbereich(idx),
+        'nicht_lesbare_seiten': fehler,
+        'aus_altem_index_uebernommen': uebernommen,
+        'entfernt': entfernt,
+        'index_sha256': pruefsumme(INDEX),
+    }
+    schreibe_json(MANIFEST, m, ensure_ascii=False, indent=1)
+    return m
 
 
 def befehl_index(args):
@@ -381,17 +500,26 @@ def befehl_index(args):
     ueber = sorted(set(re.findall(r'index\.php\?code=(b\|[\d|]+)', start)))
     if len(ueber) < 8:
         print('  Warnung: nur %d Fachbereichslinks auf der Startseite gefunden.' % len(ueber))
+    # Übersichtsseiten, die nicht kamen. Welche Kompetenzen darunter stehen,
+    # ist dann unbekannt; dass sie entfallen seien, folgt daraus nicht.
+    # «leer» sind Seiten, die kamen, aber keine Verweise tragen.
+    luecken, leer = set(), set() if len(ueber) >= 8 else {'Startseite'}
     for c in list(ueber):
         try:
             ueber += re.findall(r'index\.php\?code=(b\|[\d|]+)', hole(c, frisch))
         except Exception as e:
+            luecken.add(c)
             print('  Fehler bei %s: %s' % (c, e))
     ueber = sorted(set(ueber))
     seiten = []
     for c in ueber:
         try:
-            seiten += re.findall(r'index\.php\?code=(a\|[\d|]+)', hole(c, frisch))
+            d = hole(c, frisch)
+            seiten += re.findall(r'index\.php\?code=(a\|[\d|]+)', d)
+            if not re.search(r'index\.php\?code=[ab]\|', d):
+                leer.add(c)
         except Exception as e:
+            luecken.add(c)
             print('  Fehler bei %s: %s' % (c, e))
     seiten = sorted(set(seiten))
     print('%d Übersichtsseiten, %d Kompetenzseiten' % (len(ueber), len(seiten)))
@@ -405,12 +533,27 @@ def befehl_index(args):
               'unangetastet. Verbindung und Erreichbarkeit von %s prüfen.' % BASIS)
         return 1
 
-    idx, fehler = lade_index(), 0
+    # Ein Volllauf beginnt leer: was die Quelle nicht mehr führt, fliegt
+    # raus. Früher wurde in den alten Index hineingeschrieben, und entfallene
+    # Kompetenzen überlebten jeden Neuaufbau. Ein Präfixlauf ist dagegen
+    # absichtlich ein Teilersatz: alles unter dem Präfix wird ersetzt, der
+    # Rest bleibt stehen.
+    alt = lade_index(pruefen=False)
+    alt = alt if isinstance(alt, dict) else {}
+    if nur:
+        idx = {c: e for c, e in alt.items()
+               if not any(c.startswith(p + '.') for p in nur)}
+    else:
+        idx = {}
+    fehler, unlesbar = len(luecken), []
     for n, c in enumerate(seiten, 1):
         try:
             k = lies_kompetenz(hole(c, frisch), c)
+            if not k['stufen']:
+                raise ValueError('keine Kompetenzstufen auf der Seite')
         except Exception as e:
             fehler += 1
+            unlesbar.append(c)
             print('  [%d/%d] %s nicht lesbar: %s' % (n, len(seiten), c, e))
             continue
         if nur and not any(k['code'].startswith(p + '.') for p in nur):
@@ -423,8 +566,36 @@ def befehl_index(args):
                           'vorangehend': k['vorangehend'], 'nachfolgend': k['nachfolgend']}
         if n % 25 == 0:
             print('  [%d/%d] …' % (n, len(seiten)))
+    # Eine Wartungsseite kommt mit Status 200, nur ohne Verweise. Fielen dadurch
+    # alte Einträge weg, zählt sie wie eine Seite, die nicht kam.
+    if leer and set(alt) - set(idx):
+        luecken |= leer
+        fehler += len(leer)
+        print('  Ohne Verweise, darum nicht gewertet: %s' % ', '.join(sorted(leer)))
+    # Eine unlesbare Seite soll keine Kompetenz löschen, die es noch gibt.
+    # Welche auf ihr stand, ist unbekannt: die Seitenadressen verschieben sich.
+    # Darum bleibt dann jeder alte Eintrag stehen, den dieser Lauf nicht ersetzt
+    # hat; er wird im Manifest gezählt und unten als Mangel gemeldet.
+    uebernommen = []
+    for c, e in alt.items():
+        if c not in idx and isinstance(e, dict) and (luecken or unlesbar):
+            if not nur or any(c.startswith(p + '.') for p in nur):
+                idx[c] = e
+                uebernommen.append(c)
+    entfernt = sorted(set(alt) - set(idx))
     schreibe_json(INDEX, idx, ensure_ascii=False, indent=1, sort_keys=True)
     print('%d Kompetenzen im Index%s' % (len(idx), (', %d Fehler' % fehler) if fehler else ''))
+    if entfernt:
+        print('  %d nicht mehr geführte Kompetenzen entfernt: %s'
+              % (len(entfernt), ', '.join(entfernt[:20]) + (' …' if len(entfernt) > 20 else '')))
+    if uebernommen:
+        print('  %d Einträge aus dem alten Index übernommen, weil Seiten nicht lesbar waren.'
+              % len(uebernommen))
+    maengel = index_fehler(idx)
+    if maengel:
+        print('  Warnung: %d Mängel im neuen Index, zum Beispiel %s' % (len(maengel), maengel[0]))
+    schreibe_manifest(idx, 'praefix' if nur else 'voll', nur, fehler,
+                      sorted(uebernommen), entfernt)
 
     try:
         gr = lies_ueberfachlich(hole(UEFA_CODE, frisch))
@@ -432,7 +603,10 @@ def befehl_index(args):
         print(e)
         print('  Der Kompetenzindex steht bereits; nur das Überfachliche fehlt.')
         return 1
-    schreibe_json(UEFA, gr, ensure_ascii=False, indent=1)
+    # Wie beim Index: eine Seite, auf der Gruppen fehlen, ersetzt keinen
+    # vorhandenen Bestand. Nur wenn es noch keinen gibt, ist wenig besser als nichts.
+    if len(gr) == 9 or (gr and not os.path.exists(UEFA)):
+        schreibe_json(UEFA, gr, ensure_ascii=False, indent=1)
     print('%d überfachliche Gruppen, %d Aussagen'
           % (len(gr), sum(len(v['aussagen']) for v in gr.values())))
     # Die Warnungen landeten früher nur in der Textausgabe, nie im
@@ -444,7 +618,9 @@ def befehl_index(args):
               % len(gr))
         unvollstaendig += 1
     if fehler:
-        print('  Warnung: %d Kompetenzseiten waren nicht lesbar.' % fehler)
+        print('  Warnung: %d Seiten waren nicht lesbar.' % fehler)
+        unvollstaendig += 1
+    if maengel:
         unvollstaendig += 1
     # Ein Präfixlauf sammelt absichtlich weniger; dann ist die Zahl kein Mangel.
     if not nur and len(idx) < 350:
@@ -510,9 +686,17 @@ def befehl_zitat(args):
         return 1
     ziel = args[0].upper()
     stufe = None
-    m = re.match(r'^(.*?)\.([a-z])$', args[0])
+    # Stufen heissen a, b, c oder, wo eine Kompetenz mehrere Reihen hat, 1a, 2b.
+    # Das alte Muster kannte nur einen einzelnen Buchstaben: 473 der 2254 Stufen
+    # (BG, MU, BS, TTG und andere) liessen sich deshalb nicht zitieren.
+    m = re.match('^(' + CODE_RE + r')\.(\d*[A-Z])$', ziel)
+    if not m:
+        # Abgekürzt, wie BO.1.a. MA.1.A dagegen ist selbst ein Codeanfang.
+        kurz = re.match(r'^(.+)\.(\d*[A-Z])$', ziel)
+        if kurz and not any(c.startswith(ziel) for c in lade_index()):
+            m = kurz
     if m:
-        ziel, stufe = m.group(1).upper(), m.group(2)
+        ziel, stufe = m.group(1), m.group(2).lower()
     code, e = hol_eintrag(ziel)
     if not e:
         return 1
@@ -631,18 +815,77 @@ def markdown_aufzaehlung(inhalt):
             sammler = None
     sauber = []
     for t in treffer:
-        t = re.split(r'\s*←', t)[0]
+        t = t.split('←')[0]
         t = re.sub(r'\*\*|__', '', t).strip()
         if re.match(r'^(können|kennen|lernen|verstehen|nehmen|reflektieren)\b', t) and len(t) > 25:
             sauber.append(t)
     return sauber
 
 
+# Obergrenzen für pruefe. Eine Planung oder ein Konzept liegt weit darunter;
+# die Grenzen halten nur Geräte (/dev/zero), Riesendateien und Zip-Bomben ab.
+PRUEFE_ENDUNGEN = ('.docx', '.md', '.markdown', '.txt')
+PRUEFE_MAX_BYTES = 10 * 1024 * 1024
+DOCX_MAX_XML = 50 * 1024 * 1024
+PRUEFE_MAX_ZITATE = 500
+# Zeitbudget für den Zitatvergleich eines Laufs. Ein Zitat ohne Code daneben
+# wird gegen den ganzen Bestand gemessen; 500 solche brauchten über 95 s.
+PRUEFE_MAX_SEKUNDEN = 30
+PRUEFE_MAX_ZITATLAENGE = 1500
+
+
+class ZuGross(Exception):
+    """Eingabe über der Obergrenze; wird als Meldung ausgegeben, nicht geworfen."""
+
+
+def docx_teile(namen):
+    """Die Textteile eines Word-Dokuments, Haupttext zuerst.
+
+    Codes und Zitate stehen nicht nur im Haupttext: Kopf- und Fusszeilen,
+    Fuss- und Endnoten und Kommentare tragen oft genau die Quellenangabe.
+    Textfelder liegen im Haupttext selbst (w:txbxContent) und kommen mit ihm.
+    """
+    teile = ['word/document.xml']
+    for muster in (r'word/header\d*\.xml$', r'word/footer\d*\.xml$',
+                   r'word/footnotes\.xml$', r'word/endnotes\.xml$',
+                   r'word/comments\.xml$'):
+        teile += sorted(n for n in namen if re.match(muster, n))
+    return teile
+
+
 def docx_text(pfad):
+    stuecke, gesamt = [], 0
     with zipfile.ZipFile(pfad) as z:
-        d = z.read('word/document.xml').decode('utf-8', 'replace')
-    d = re.sub(r'</w:p>', '\n', d)
-    return html.unescape(re.sub(r'<[^>]+>', '', d))
+        namen = set(z.namelist())
+        if 'word/document.xml' not in namen:
+            raise KeyError('word/document.xml')
+        for teil in docx_teile(namen):
+            info = z.getinfo(teil)
+            # Die Grösse im Zip-Kopf kann lügen; gelesen wird deshalb höchstens
+            # bis zur Restgrenze, und was darüber hinausgeht, gilt als zu gross.
+            rest = DOCX_MAX_XML - gesamt
+            if info.file_size > rest:
+                raise ZuGross('%s entpackt %d Bytes, erlaubt sind insgesamt %d'
+                              % (teil, info.file_size, DOCX_MAX_XML))
+            with z.open(info) as f:
+                roh = f.read(rest + 1)
+            if len(roh) > rest:
+                raise ZuGross('Textteile überschreiten entpackt %d Bytes' % DOCX_MAX_XML)
+            gesamt += len(roh)
+            d = roh.decode('utf-8', 'replace')
+            # Gelöschter Text aus der Änderungsverfolgung gehört nicht mehr
+            # zum Dokument und darf weder bestehen noch durchfallen.
+            # [^<>] statt [^>]: sonst läuft eine präparierte Datei hier fest,
+            # bevor das Zeitbudget des Vergleichs überhaupt beginnt.
+            d = re.sub(r'<w:delText\b[^<>]*>[^<]*</w:delText>', '', d)
+            # Tabulator und Umbruch trennen Wörter. Ohne Leerzeichen klebte der
+            # Folgetext am Code, und ein erfundener Code fiel still durch.
+            d = re.sub(r'<w:(?:p?tab|br|cr)\b[^<>]*>', ' ', d)
+            d = re.sub(r'</w:p>', '\n', d)
+            stuecke.append(html.unescape(re.sub(r'<[^<>]+>', '', d)))
+    # Leerzeile zwischen den Teilen: ein Code aus der Kopfzeile darf nicht
+    # zum Anker eines Zitats im Haupttext werden.
+    return '\n\n'.join(stuecke)
 
 
 def befehl_pruefe(args):
@@ -654,6 +897,24 @@ def befehl_pruefe(args):
     if not os.path.exists(pfad):
         print('Datei nicht gefunden: ' + pfad)
         return 1
+    # Nur gewöhnliche Dateien der unterstützten Formate. Geräte, Pipes und
+    # beliebige Textdateien (Schlüssel, Konfiguration) haben hier nichts zu
+    # suchen: pruefe gibt Teile des Inhalts wörtlich wieder.
+    if not os.path.isfile(pfad):
+        print('Keine gewöhnliche Datei: ' + pfad)
+        return 1
+    if not pfad.lower().endswith(PRUEFE_ENDUNGEN):
+        print('Nicht unterstütztes Format: %s. Geprüft werden %s.'
+              % (os.path.basename(pfad), ', '.join(PRUEFE_ENDUNGEN)))
+        return 1
+    try:
+        groesse = os.path.getsize(pfad)
+    except OSError as e:
+        print('Datei nicht lesbar: %s' % e)
+        return 1
+    if groesse > PRUEFE_MAX_BYTES:
+        print('Datei zu gross: %d Bytes, erlaubt sind %d.' % (groesse, PRUEFE_MAX_BYTES))
+        return 1
     # Zwei alltägliche Fehlbedienungen warfen hier rohe Tracebacks: eine unter
     # Windows angelegte Textdatei in cp1252 und eine Datei, die nur .docx heisst.
     try:
@@ -661,7 +922,16 @@ def befehl_pruefe(args):
             inhalt = docx_text(pfad)
         else:
             with open(pfad, encoding='utf-8', errors='replace') as f:
-                inhalt = f.read()
+                inhalt = f.read(PRUEFE_MAX_BYTES + 1)
+            if len(inhalt) > PRUEFE_MAX_BYTES:
+                raise ZuGross('mehr als %d Zeichen' % PRUEFE_MAX_BYTES)
+    except ZuGross as e:
+        print('Datei zu gross: %s.' % e)
+        return 1
+    except KeyError:
+        print('%s enthält kein word/document.xml, ist also kein Word-Dokument.'
+              % os.path.basename(pfad))
+        return 1
     except zipfile.BadZipFile:
         print('%s ist keine .docx-Datei. Word-Dateien sind Zip-Archive; diese '
               'hier ist keines — vermutlich umbenannt statt umgewandelt.'
@@ -678,7 +948,7 @@ def befehl_pruefe(args):
     uefa = json.load(open(UEFA, encoding='utf-8')) if os.path.exists(UEFA) else {}
 
     print('Datei: %s\n' % os.path.basename(pfad))
-    codes = sorted(set(re.findall(r'\b([A-Z]{1,4}\.\d+(?:\.[A-Z])?\.\d+)\b', inhalt)))
+    codes = sorted(set(re.findall(RAND_VOR + '(' + CODE_RE + ')' + RAND_NACH, inhalt)))
     print('— Codes (%d) —' % len(codes))
     unbekannt = 0
     for c in codes:
@@ -688,11 +958,19 @@ def befehl_pruefe(args):
             unbekannt += 1
             print('  UNBEKANNT %-12s steht nicht im Lehrplan' % c)
 
-    stufen = sorted(set(re.findall(r'\b([A-Z]{1,4}\.\d+(?:\.[A-Z])?\.\d+\.[a-z])\b', inhalt)))
+    # Alles, was an einem Kompetenzcode mit Punkt weitergeht, ist ein
+    # Stufenkandidat: a, 1a, aber auch die Fehlformen zz, 9, 1aa. Früher galt
+    # nur ein einzelner Kleinbuchstabe als Stufe; die echten Stufen der Form
+    # 1a fielen dabei durch, und Fehlformen wurden nicht einmal erkannt.
+    stufen = sorted(set(re.findall(
+        RAND_VOR + '(' + STUFE_RE + ')' + RAND_NACH, inhalt)))
+    stufen_unbekannt = 0
     if stufen:
         print('\n— Kompetenzstufen (%d) —' % len(stufen))
         alle = {s['code'] for e in idx.values() for s in e['stufen']}
         for s in stufen:
+            if s not in alle:
+                stufen_unbekannt += 1
             print('  %-9s %s' % ('ok' if s in alle else 'UNBEKANNT', s))
 
     # Quellen doppelt ablegen: flach für den Rückfall, und nach Code geordnet.
@@ -703,9 +981,12 @@ def befehl_pruefe(args):
     for _c, _e in idx.items():
         _eigene = []
         for _s in _e['stufen']:
-            for _t in _s['text']:
-                if not _t:
-                    continue
+            _punkte = [_t for _t in _s['text'] if _t]
+            # zitat gibt eine Stufe mit mehreren Punkten als einen Satz aus.
+            # Ohne diesen Wortlaut wies pruefe das eigene Zitat des Werkzeugs ab.
+            if len(_punkte) > 1:
+                _punkte.append(' '.join(_punkte))
+            for _t in _punkte:
                 quellen.append(_t)
                 _eigene.append(_t)
                 wortlaute.setdefault(_s['code'], []).append(_t)
@@ -733,17 +1014,24 @@ def befehl_pruefe(args):
 
     # Zitate und Codes mit ihrer Stelle im Text. Erst die Stelle macht die
     # Frage beantwortbar, welcher Code neben einem Zitat steht.
-    zitate = [(m.group(1), m.start()) for m in re.finditer(r'«([^»]{12,})»', inhalt)]
+    # Nur bis zum letzten schliessenden Zeichen: offene «, denen keines mehr
+    # folgt, liessen das Muster sonst je einmal bis ans Dateiende laufen.
+    geschlossen = inhalt[:inhalt.rfind('»') + 1]
+    zitate = [(m.group(1), m.start()) for m in re.finditer(r'«([^»]{12,})»', geschlossen)]
+    zu_kurz = len(re.findall(r'«[^«»]{1,11}»', geschlossen))
     for _t in markdown_aufzaehlung(inhalt):
         zitate.append((_t, inhalt.find(_t)))
     codestellen = [(m.group(1), m.start()) for m in re.finditer(
-        r'\b([A-Z]{1,4}\.\d+(?:\.[A-Z])?\.\d+(?:\.[a-z])?)\b', inhalt)]
+        RAND_VOR + '(' + CODE_RE + r'(?:\.[a-z0-9]+)?)' + RAND_NACH, inhalt)]
 
     def anker(pos):
         """Der zuletzt genannte Code vor dieser Stelle, im selben Absatz."""
         if pos < 0:
             return None
-        ab = inhalt.rfind('\n\n', 0, pos) + 2
+        # rfind liefert -1, wenn kein Absatz davor liegt. Mit +2 wurde daraus
+        # 1, und ein Code ganz am Dateianfang (Stelle 0) zählte nie als Anker.
+        ab = inhalt.rfind('\n\n', 0, pos)
+        ab = 0 if ab < 0 else ab + 2
         gefunden = None
         for _c, _p in codestellen:
             if ab <= _p < pos:
@@ -769,14 +1057,43 @@ def befehl_pruefe(args):
         auf null drücken, und «können …» darf nicht über den Sieger entscheiden."""
         beste, guete = None, 0.0
         for q in kandidaten:
-            r = difflib.SequenceMatcher(None, k, q).ratio()
+            m = difflib.SequenceMatcher(None, k, q)
+            # Obergrenzen zuerst: sie sind billig, und was sie nicht über den
+            # bisherigen Besten hebt, kann ratio() auch nicht. Gleiches Ergebnis,
+            # ein Bruchteil der Rechenzeit.
+            if m.real_quick_ratio() <= guete or m.quick_ratio() <= guete:
+                continue
+            r = m.ratio()
             if r > guete:
                 beste, guete = q, r
         return beste, guete
     print('\n— Wörtliche Zitate (%d) —' % len(zitate))
+    if zu_kurz:
+        print('  %d in «…» unter 12 Zeichen, nicht verglichen' % zu_kurz)
     offen, fremd, gekappt = 0, 0, 0
-    for z, _pos in zitate:
+    # Arbeit begrenzen: der Ähnlichkeitsvergleich läuft je Zitat über den
+    # ganzen Bestand. Was über den Grenzen liegt, wird nicht still übergangen,
+    # sondern als «zu prüfen» gezählt, damit der Lauf nicht grün endet.
+    if len(zitate) > PRUEFE_MAX_ZITATE:
+        offen += len(zitate) - PRUEFE_MAX_ZITATE
+        print('  NICHT GEPRÜFT  %d Zitate über der Grenze von %d pro Lauf; '
+              'die Datei teilen.' % (len(zitate) - PRUEFE_MAX_ZITATE, PRUEFE_MAX_ZITATE))
+        zitate = zitate[:PRUEFE_MAX_ZITATE]
+    _frist = time.monotonic() + PRUEFE_MAX_SEKUNDEN
+    for _nr, (z, _pos) in enumerate(zitate):
+        if time.monotonic() > _frist:
+            rest = len(zitate) - _nr
+            offen += rest
+            print('  NICHT GEPRÜFT  %d Zitate nach Ablauf des Zeitbudgets von %d s; '
+                  'die Datei teilen.' % (rest, PRUEFE_MAX_SEKUNDEN))
+            break
         k = ' '.join(z.split()).rstrip('.').strip()
+        if len(k) > PRUEFE_MAX_ZITATLAENGE:
+            offen += 1
+            print('  PRUEFEN  «%s»' % kuerze(k))
+            print('           länger als %d Zeichen, nicht verglichen'
+                  % PRUEFE_MAX_ZITATLAENGE)
+            continue
         # Markdown-Hervorhebung gehört dem zitierenden Text, nicht der Quelle.
         k = re.sub(r'\*\*|__|(?<!\w)[*_](?=\w)|(?<=\w)[*_](?!\w)', '', k)
         k = ' '.join(k.split())
@@ -796,8 +1113,9 @@ def befehl_pruefe(args):
             # Satzendes ist aber genau die Abweichung, die beim Lesen nicht
             # auffällt. Deshalb sichtbar machen, ohne sie als Fehler zu werten.
             rest = ''
+            ganz = any(q.rstrip('.') == k for q in _kand)
             for q in _kand:
-                if q.startswith(k) and len(q.rstrip('.')) > len(k) + 15:
+                if not ganz and q.startswith(k) and len(q.rstrip('.')) > len(k) + 15:
                     rest = q.rstrip('.')[len(k):].strip()
                     break
             if rest:
@@ -870,10 +1188,11 @@ def befehl_pruefe(args):
         print('           ab Zeichen %d: «%s» statt «%s»'
               % (schnitt, k[schnitt:][:46] or '(nichts)', beste[schnitt:][:46] or '(nichts)'))
 
-    print('\n%d Codes, %d unbekannt · %d Zitate, %d zu prüfen, %d gekürzt, '
-          '%d ohne Lehrplanbezug'
-          % (len(codes), unbekannt, len(zitate), offen, gekappt, fremd))
-    return 1 if (unbekannt or offen) else 0
+    print('\n%d Codes, %d unbekannt · %d Stufen, %d unbekannt · %d Zitate, '
+          '%d zu prüfen, %d gekürzt, %d ohne Lehrplanbezug'
+          % (len(codes), unbekannt, len(stufen), stufen_unbekannt, len(zitate),
+             offen, gekappt, fremd))
+    return 1 if (unbekannt or stufen_unbekannt or offen) else 0
 
 
 def befehl_ueberfachlich(args):
@@ -1037,9 +1356,62 @@ def befehl_status(args):
         print('\nOhne diese Dateien läuft nur «index». Einmal «python lp21.py index»')
         print('starten, dann arbeiten alle übrigen Befehle ohne Netz.')
         return 1
-    idx = lade_index()
-    with open(UEFA, encoding='utf-8') as f:
-        gr = json.load(f)
+    idx = lade_index(pruefen=False)
+    try:
+        with open(UEFA, encoding='utf-8') as f:
+            gr = json.load(f)
+    except (OSError, ValueError) as e:
+        print('Überfachlich: unlesbar, %s' % e)
+        return 1
+    # Jeder Eintrag wird geprüft, nicht nur die Anzahl und eine Stichprobe.
+    maengel = index_fehler(idx)
+    if not isinstance(idx, dict) or not idx:
+        print('Index      : leer oder unlesbar. «index --frisch» baut ihn neu auf.')
+        return 1
+    if maengel:
+        print('Prüfung    : %d Mängel im Index' % len(maengel))
+        for m in maengel[:20]:
+            print('  ' + m)
+        if len(maengel) > 20:
+            print('  … und %d weitere' % (len(maengel) - 20))
+        print('  Ein Lauf «index --frisch» baut ihn neu auf.')
+        return 1
+    print('Prüfung    : alle %d Einträge formal in Ordnung' % len(idx))
+    # Das Manifest sagt, woher der Bestand stammt, und die Prüfsumme, ob er
+    # seither verändert wurde.
+    manifest_mangel = 0
+    if not os.path.exists(MANIFEST):
+        print('Manifest   : fehlt. Der Index stammt aus einer Fassung vor %s; Herkunft und'
+              % LESER)
+        print('             Stand sind unbelegt. «index --frisch» schreibt ein Manifest.')
+    else:
+        try:
+            with open(MANIFEST, encoding='utf-8') as f:
+                m = json.load(f)
+            print('Manifest   : %s-Lauf %s, Leser %s, Schema %s, Quelle %s'
+                  % (m.get('art'), m.get('erstellt'), m.get('leser'), m.get('schema'), m.get('quelle')))
+            if m.get('index_sha256') != pruefsumme(INDEX):
+                print('  Warnung: index.json weicht von der Prüfsumme im Manifest ab, '
+                      'wurde also nachträglich verändert.')
+                manifest_mangel += 1
+            if m.get('je_fachbereich') != je_fachbereich(idx):
+                print('  Warnung: die Zahlen je Fachbereich stimmen nicht mit dem Manifest überein.')
+                manifest_mangel += 1
+            if m.get('schema') != INDEX_SCHEMA:
+                print('  Warnung: Indexschema %s, erwartet %s.' % (m.get('schema'), INDEX_SCHEMA))
+                manifest_mangel += 1
+            if m.get('aus_altem_index_uebernommen') or m.get('nicht_lesbare_seiten'):
+                print('  Warnung: beim Aufbau waren %s Seiten nicht lesbar.'
+                      % m.get('nicht_lesbare_seiten'))
+                manifest_mangel += 1
+            if m.get('art') == 'praefix':
+                print('  Hinweis: zuletzt ein Präfixlauf (%s), kein Volllauf.'
+                      % ', '.join(m.get('praefixe') or []))
+        except (OSError, ValueError, AttributeError) as e:
+            print('Manifest   : unlesbar, %s' % e)
+            manifest_mangel += 1
+    if manifest_mangel:
+        return 1
     stufen = sum(len(e['stufen']) for e in idx.values())
     print('Bestand    : %d Kompetenzen, %d Kompetenzstufen, %d überfachliche Gruppen'
           % (len(idx), stufen, len(gr)))
