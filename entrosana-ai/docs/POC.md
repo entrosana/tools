@@ -40,8 +40,8 @@ required for the default path.
 ## Setup
 
 ```bash
-git clone https://gitlab.com/Giansn/entrosana-ai.git
-cd entrosana-ai
+git clone https://github.com/entrosana/tools.git
+cd tools/entrosana-ai
 uv sync --extra dev
 ```
 

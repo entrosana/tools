@@ -1,1 +1,1 @@
-"""Document ingestion, OCR, classification.  AI-heavy surface."""
+"""Document ingestion, OCR, classification.  LLM-heavy surface."""

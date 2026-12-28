@@ -44,7 +44,7 @@ app/<module>/
 A new endpoint typically touches:
 
 1. `router.py` — define the route, parse via Pydantic
-2. `service.py` — call audit.record(action, before, after), call dlm if AI needed
+2. `service.py` — call audit.record(action, before, after), call dlm if an LLM is needed
 3. `repository.py` — persist via SQLAlchemy
 4. `models.py` — declarative model if new table
 
@@ -101,7 +101,7 @@ reductions.
 
 ### documents
 Document ingestion (email + upload).  OCR (Tesseract / Azure / Claude vision).
-Classification (which module owns this doc).  The AI surface — DLM-heavy.
+Classification (which module owns this doc).  The LLM surface — DLM-heavy.
 
 ## Cross-cutting
 
@@ -115,6 +115,4 @@ Classification (which module owns this doc).  The AI surface — DLM-heavy.
 
 ## Deployment
 
-Single Docker image, runs anywhere.  Production target: same EC2 as SYGNIF
-initially, can migrate to a dedicated tenant-per-VPC topology later if customer
-count grows.
+Single Docker image.  Not deployed.

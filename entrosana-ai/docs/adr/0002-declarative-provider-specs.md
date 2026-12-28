@@ -2,7 +2,7 @@
 
 - **Status:** Accepted — implemented on `feat/declarative-provider-specs`
 - **Date:** 2026-07-23
-- **Supersedes:** the code-adapter sketch in `docs/DLM-INTEGRATION-HANDOFF.md`
+- **Supersedes:** the code-adapter sketch in an earlier paper
   (the tool registry is now spec-driven and provider-agnostic).
 
 ## Context
@@ -79,8 +79,8 @@ No executor, dispatcher, vocabulary, or endpoint change. That is the win.
 ## Consequences
 
 **Positive:** new backend = a reviewed YAML + green contract tests, not code; the
-deterministic/audit core is written once; the moat (audit-grade AI) sits above a
-swappable backend, widening TAM beyond CashCtrl shops; small-offline-model drivable.
+deterministic/audit core is written once; the signed record sits above a
+swappable backend; small-offline-model drivable.
 
 **Negative / accepted cost:** the canonical model is the real design work and grows
 as ops are added; per-vendor field mappings need verification against the live API

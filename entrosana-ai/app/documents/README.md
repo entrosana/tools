@@ -2,7 +2,7 @@
 
 Document ingestion (email + upload), OCR, classification.
 
-The AI surface of the platform. Receipts and invoices come in
+The LLM surface of the platform. Receipts and invoices come in
 through this module; the DLM OCRs them, classifies them
 (receipt vs invoice vs contract vs payslip vs ...) and routes
 the extracted facts to the relevant module.

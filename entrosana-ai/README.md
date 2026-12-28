@@ -1,13 +1,20 @@
 # entrosana-ai
 
-> Audit-grade AI for back-office work.  Swiss-hosted, tracable, built on CashCtrl.
+> **A prototype, not in use.** Written between May and August 2026.  It does not run entrosana.com,
+> entrosana.app or any of our other websites, and it is not a finished product: parts of it are only planned
+> or begun.  Read [Status](#status) before you rely on anything below.
 
-This is the FastAPI monolith powering [entrosana.com](https://entrosana.com).
-A single process organized into capability modules (accounting, admin,
+The idea: a back end for the office work of schools, built on CashCtrl, with a signed record of every
+step.  The "ai" in the name stands for a large language model (LLM).  The plan is that it translates a request
+into one of a few allowed operations, puts the answer into words, and reads and sorts incoming receipts.  It is
+not meant to decide anything or to make up a value.  entrosana.com describes a different design for
+back-office tools: one small server for each system.
+
+This is a FastAPI monolith: a single process organized into capability modules (accounting, admin,
 scheduling, contracts, expenses, taxes, signup, addresses, billing, documents)
 that all write through a single signed audit trail.
 
-**Try it yourself** → [Proof of concept](#proof-of-concept) (runnable demo, no DB / no API key) · [`docs/POC.md`](docs/POC.md) (full walkthrough) · [`docs/AUDIT.md`](docs/AUDIT.md) (codebase audit report)
+**Try it yourself** → [Proof of concept](#proof-of-concept) (runnable demo, no DB / no API key) · [`docs/POC.md`](docs/POC.md) (full walkthrough)
 
 ## Why deterministic
 
@@ -28,8 +35,7 @@ see [Input provenance](#input-provenance).
 
 The **audit-grade decision path** is a deterministic transducer over a versioned
 `(Lexicon, Grammar)` — see [`app/dlm/base/core.py`](app/dlm/base/core.py).  Same
-canonical inputs + same artifacts → same output bytes, forever.  Replay is a
-theorem, not a hope.
+canonical inputs + same artifacts → same output bytes.
 
 The **LLM wrapper** in [`app/dlm/runner.py`](app/dlm/runner.py) is the single
 chokepoint for any LLM call.  It routes intent and formats results; it is not
@@ -60,7 +66,7 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).  TL;DR:
             │   <module>/repository.py → Postgres │
             └─────────────────────────────────────┘
                           │
-                    Celery + Redis (async AI jobs)
+                    Celery + Redis (async LLM jobs)
 ```
 
 Capability modules:
@@ -120,8 +126,9 @@ The audit trail is a hash-chained, HMAC-signed append-only log
 - The first event of any tenant chains to the literal string `"GENESIS"`
 - Editing any historical event breaks every subsequent HMAC
 
-Third-party reproducibility — a revisor (or the school's accountant)
-re-derives any stored Decision and checks its signature against the source:
+A stored Decision can be derived again, and its signature checked against the
+source.  The signature uses a shared key: whoever can check it could also write
+it.  It shows changes made by others, not by the operator:
 
 ```bash
 python -m app.dlm.base.verify_replay \
@@ -164,26 +171,24 @@ python -m app.dlm.demo_intent "show me journal JE-2026-0445"
 # add --use-claude to swap the regex router for Claude (needs ANTHROPIC_API_KEY)
 ```
 
-The audit chain in `audit-demo.jsonl` is independently verifiable.  Each row's
+The audit chain in `audit-demo.jsonl` can be checked with a second program.  Each row's
 `prev_hmac` matches the previous row's `hmac`, every `hmac` is reproducible by
 recomputing `HMAC(prev ‖ canonical(payload))`, and the first row chains from
-the literal `"GENESIS"`.  Run the independent verifier:
+the literal `"GENESIS"`.  Run it:
 
 ```bash
 python scripts/verify_audit_chain.py audit-demo.jsonl
 ```
 
 A complete walkthrough — including tamper detection and reading one audit row
-field-by-field — lives in [`docs/POC.md`](docs/POC.md).  For the codebase
-audit (every file read, every claim verified, every issue fixed or severity-
-rated), see [`docs/AUDIT.md`](docs/AUDIT.md).
+field-by-field — lives in [`docs/POC.md`](docs/POC.md).
 
 ## Quick start
 
 ```bash
 # Prereqs: Python 3.12, uv (or pip), Docker, PostgreSQL
-git clone https://gitlab.com/Giansn/entrosana-ai.git
-cd entrosana-ai
+git clone https://github.com/entrosana/tools.git
+cd tools/entrosana-ai
 
 # Install deps
 uv sync                       # or: pip install -e ".[dev]"
@@ -207,6 +212,8 @@ To verify the doctrine end-to-end without standing up the database, see
 [Proof of concept](#proof-of-concept) above.
 
 ## Status
+
+As of May 2026.  The code went on until August; this list was not brought up to date.
 
 Foundations built: DLM transducer with `Provenance` tagging
 ([`app/dlm/base/core.py`](app/dlm/base/core.py)), HMAC-chained audit service

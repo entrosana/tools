@@ -51,7 +51,7 @@ format.  Semantic versioning.
   `app/dlm/prompts/v0.1.0/intent_route.md`.
 - `scripts/verify_audit_chain.py` — independent HMAC verifier for the
   audit JSONL log.
-- `docs/AUDIT.md` + `docs/POC.md` — audit report + POC walkthrough.
+- `docs/POC.md` — POC walkthrough.
 - `docs/brand/logomark.svg` — brand asset.
 - `app/cashctrl/fake.py` — fake CashCtrl adapter for tests.
 - `uv.lock` for reproducible installs.
